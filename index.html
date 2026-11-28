@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ရသေ့စိတ်ဖြေ - Zen Low-Volatility Slot</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      background: #0f1c18;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+      font-family: sans-serif;
+    }
+    canvas {
+      border-radius: 14px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // Low Volatility ဖြစ်အောင် Weight တွေကို မျှတအောင် ချိန်ညှိထားသော Symbol များ
+    // ပုံမှန်အနိုင်သေးသေးလေးတွေ (1x - 8x) မကြာခဏ ထွက်စေရန် ရည်ရွယ်သည်
+    const ZEN_SYMBOLS = [
+      { id: 'LEAF',    icon: '🍃', label: 'သစ်ရွက်',   weight: 34, mult3: 1.5, mult4: 3,  mult5: 6  },
+      { id: 'LOTUS',   icon: '🪷', label: 'ကြာပန်း',   weight: 28, mult3: 2.0, mult4: 4,  mult5: 8  },
+      { id: 'TEA',     icon: '🍵', label: 'လက်ဖက်ရည်', weight: 20, mult3: 2.5, mult4: 5,  mult5: 12 },
+      { id: 'BELL',    icon: '🔔', label: 'ခေါင်းလောင်း', weight: 12, mult3: 4.0, mult4: 8,  mult5: 20 },
+      { id: 'LANTERN', icon: '🏮', label: 'မီးပုံး',     weight: 6,  mult3: 6.0, mult4: 15, mult5: 35 }
+    ];
+
+    function pickWeightedSymbol() {
+      const total = ZEN_SYMBOLS.reduce((sum, s) => sum + s.weight, 0);
+      let roll = Math.random() * total;
+      for (const sym of ZEN_SYMBOLS) {
+        if (roll < sym.weight) return sym;
+        roll -= sym.weight;
+      }
+      return ZEN_SYMBOLS[0];
+    }
+
+    class ZenSlotScene extends Phaser.Scene {
+      constructor() {
+        super('ZenSlotScene');
+        this.startBalance = 5000;
+        this.balance = 5000;
+        this.bet = 50; // ငွေရင်းထိန်းပြီး အချိန်ကြာကြာ ဆော့နိုင်ရန် အသင့်အတင့် Bet
+        this.spinsCount = 0;
+        this.isSpinning = false;
+        this.gentleAuto = false;
+        this.reelGrid = []; // 5 cols x 3 rows
+      }
+
+      create() {
+        const { width, height } = this.scale;
+
+        // ငြိမ်းချမ်းစေမယ့် သစ်တော/ကျောက်စိမ်း နောက်ခံ
+        this.add.rectangle(width / 2, height / 2, width, height, 0x132620);
+        this.add.rectangle(width / 2, height / 2 - 15, 980, 450, 0x1b352d)
+          .setStrokeStyle(4, 0x6b9080);
+
+        this.add.text(width / 2, 52, '🧘 ရသေ့စိတ်ဖြေ — ဖြည်းဖြည်းချင်း ဖျော်ဖြေရေး Slot', {
+          fontSize: '30px',
+          fontStyle: 'bold',
+          color: '#d8f3dc'
+        }).setOrigin(0.5);
+
+        this.statsText = this.add.text(width - 210, 52, 'Spins: 0 | Mode: Low-Vol', {
+          fontSize: '18px',
+          color: '#95d5b2'
+        }).setOrigin(0.5);
+
+        // 5x3 Reels
+        const startX = 270;
+        const startY = 195;
+        const gapX = 185;
+        const gapY = 128;
+
+        for (let col = 0; col < 5; col++) {
+          this.reelGrid[col] = [];
+          if (col > 0) {
+            this.add.line(
+              0, 0,
+              startX + col * gapX - 92, 135,
+              startX + col * gapX - 92, 505,
+              0x40685b
+            ).setOrigin(0);
+          }
+          for (let row = 0; row < 3; row++) {
+            const sym = pickWeightedSymbol();
+            const cell = this.add.text(startX + col * gapX, startY + row * gapY, sym.icon, {
+              fontSize: '68px'
+            }).setOrigin(0.5);
+            this.reelGrid[col][row] = { text: cell, sym };
+          }
+        }
+
+        // အောက်ခြေ ထိန်းချုပ်ဘား
+        this.add.rectangle(width / 2, height - 58, width, 96, 0x0b1713);
+
+        this.balanceText = this.add.text(55, height - 74, `လက်ကျန်ငွေ: ${this.balance}`, {
+          fontSize: '20px',
+          fontStyle: 'bold',
+          color: '#ffffff'
+        });
+
+        this.betText = this.add.text(55, height - 42, `တစ်ကြိမ်ထည့် (Bet): ${this.bet}`, {
+          fontSize: '17px',
+          color: '#b7e4c7'
+        });
+
+        this.statusText = this.add.text(width / 2 - 40, height - 58, 'စိတ်အေးအေးထားပြီး တစ်ချက်ချင်း လှည့်ကြည့်ပါ', {
+          fontSize: '19px',
+          color: '#a7f3d0'
+        }).setOrigin(0.5);
+
+        // ခလုတ်များ (အလောမကြီးစေရန် နှေးနှေးညင်ညင်)
+        this.makeBtn(860, height - 58, 'Bet ချိန်', () => this.cycleBet(), '#2d6a4f');
+        this.autoBtn = this.makeBtn(985, height - 58, 'ဖြည်းဖြည်း Auto: OFF', () => this.toggleGentleAuto(), '#2b4c7e');
+        this.spinBtn = this.makeBtn(1155, height - 58, '🍃 လှည့်မယ်', () => this.spinGentle(), '#40916c');
+      }
+
+      makeBtn(x, y, label, onClick, color) {
+        const btn = this.add.text(x, y, label, {
+          fontSize: '18px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+          backgroundColor: color,
+          padding: { x: 14, y: 10 }
+        }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+        btn.on('pointerdown', onClick);
+        return btn;
+      }
+
+      cycleBet() {
+        if (this.isSpinning) return;
+        const options = [20, 50, 100];
+        const nextIdx = (options.indexOf(this.bet) + 1) % options.length;
+        this.bet = options[nextIdx];
+        this.betText.setText(`တစ်ကြိမ်ထည့် (Bet): ${this.bet}`);
+      }
+
+      toggleGentleAuto() {
+        this.gentleAuto = !this.gentleAuto;
+        this.autoBtn.setText(`ဖြည်းဖြည်း Auto: ${this.gentleAuto ? 'ON' : 'OFF'}`);
+        if (this.gentleAuto && !this.isSpinning) {
+          this.spinGentle();
+        }
+      }
+
+      spinGentle() {
+        if (this.isSpinning) return;
+
+        // ငွေရင်း တစ်ဝက်ကျော် လျော့သွားရင် ရသေ့စိတ်ဖြေအဖြစ် ခေတ္တနားဖို့ သတိပေးခြင်း
+        if (this.balance < this.bet) {
+          this.gentleAuto = false;
+          this.autoBtn.setText('ဖြည်းဖြည်း Auto: OFF');
+          this.statusText.setText('လက်ကျန်ငွေ မလုံလောက်တော့ပါ — ဒီနေ့အတွက် ခေတ္တနားလိုက်ပါ');
+          return;
+        }
+
+        this.isSpinning = true;
+        this.balance -= this.bet;
+        this.spinsCount += 1;
+        this.balanceText.setText(`လက်ကျန်ငွေ: ${this.balance}`);
+        this.statsText.setText(`Spins: ${this.spinsCount} | Mode: Low-Vol`);
+        this.statusText.setText('ဖြည်းဖြည်းချင်း လှည့်နေပါတယ်...');
+
+        // နှေးနှေးညင်ညင် လှည့်ပြသည့် Animation
+        const ticker = this.time.addEvent({
+          delay: 110,
+          repeat: 10,
+          callback: () => {
+            for (let c = 0; c < 5; c++) {
+              for (let r = 0; r < 3; r++) {
+                const temp = pickWeightedSymbol();
+                this.reelGrid[c][r].text.setText(temp.icon);
+              }
+            }
+          }
+        });
+
+        this.time.delayedCall(1250, () => {
+          ticker.remove();
+
+          // Final 5x3 Grid
+          for (let c = 0; c < 5; c++) {
+            for (let r = 0; r < 3; r++) {
+              const finalSym = pickWeightedSymbol();
+              this.reelGrid[c][r].sym = finalSym;
+              this.reelGrid[c][r].text.setText(finalSym.icon);
+            }
+          }
+
+          // အလယ်တန်း (Row 1) နဲ့ အပေါ်တန်း (Row 0) မှာ ဆက်တိုက်တူတာလေးတွေ တွက်ချက်ခြင်း
+          const win = this.calculateCalmWin();
+          this.balance += win;
+          this.balanceText.setText(`လက်ကျန်ငွေ: ${this.balance}`);
+
+          if (win > 0) {
+            this.statusText.setText(`🌿 အနိုင်သေးလေး ရပါတယ်: +${win} (စိတ်အေးအေး ဆက်ထိန်းပါ)`);
+          } else {
+            this.statusText.setText('ဒီတစ်လှည့်တော့ ငြိမ်နေပါတယ် — စိတ်မလောပါနဲ့');
+          }
+
+          this.isSpinning = false;
+
+          // ဖြည်းဖြည်း Auto ဖွင့်ထားရင် 1.8 စက္ကန့်ခြားပြီးမှ နောက်တစ်လှည့် လှည့်မယ်
+          if (this.gentleAuto) {
+            this.time.delayedCall(1800, () => this.spinGentle());
+          }
+        });
+      }
+
+      calculateCalmWin() {
+        let totalWin = 0;
+        const rowsToCheck = [1, 0, 2]; // အလယ်တန်း၊ အပေါ်တန်း၊ အောက်တန်း
+
+        for (const r of rowsToCheck) {
+          const firstSym = this.reelGrid[0][r].sym;
+          let streak = 1;
+          for (let c = 1; c < 5; c++) {
+            if (this.reelGrid[c][r].sym.id === firstSym.id) {
+              streak++;
+            } else {
+              break;
+            }
+          }
+
+          if (streak === 3) totalWin += Math.round(this.bet * firstSym.mult3 * 0.4);
+          else if (streak === 4) totalWin += Math.round(this.bet * firstSym.mult4 * 0.5);
+          else if (streak === 5) totalWin += Math.round(this.bet * firstSym.mult5 * 0.6);
+        }
+
+        return totalWin;
+      }
+    }
+
+    new Phaser.Game({
+      type: Phaser.AUTO,
+      width: 1280,
+      height: 720,
+      scale: {
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH
+      },
+      scene: [ZenSlotScene]
+    });
+  </script>
+</body>
+</html>
